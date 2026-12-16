@@ -1,0 +1,6 @@
+__pycache__/
+*.pcap*
+*.tar.gz
+*.jsonl
+*.db
+options.json

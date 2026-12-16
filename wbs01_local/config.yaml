@@ -1,0 +1,41 @@
+name: WBS01 Local
+version: "0.1.0"
+slug: wbs01_local
+url: https://github.com/floco/ha-wbs01-local
+description: Local server / relay for the Withings WBS01 scale, publishing to MQTT
+arch: [amd64, aarch64]
+startup: services
+boot: auto
+init: true
+services:
+  - mqtt:want
+ports:
+  80/tcp: 80
+ports_description:
+  80/tcp: Scale HTTP endpoint (the scale only speaks to port 80)
+watchdog: http://[HOST]:[PORT:80]/health
+map:
+  - type: addon_config
+    read_only: false
+    path: /config
+options:
+  mode: relay
+  scale_mac: ""
+  upstream: ws.withings.net
+  profiles: []
+schema:
+  mode: list(relay|local)
+  scale_mac: str?
+  upstream: str
+  mqtt_host: str?
+  mqtt_port: port?
+  mqtt_username: str?
+  mqtt_password: password?
+  profiles:
+    - id: int
+      sn: str?
+      fn: str?
+      wt: float?
+      ht: float?
+      agt: float?
+      sx: int(0,1)?

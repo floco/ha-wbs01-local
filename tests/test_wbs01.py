@@ -1,0 +1,117 @@
+import http.client, json, sys, tempfile, threading, time, unittest
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
+sys.path.insert(0, str(Path(__file__).parents[1] / "wbs01_local"))
+import wbs01
+
+MAC = "00:24:e4:00:00:01"
+TZ = ZoneInfo("Europe/Brussels")
+SESSION = {"status": 0, "body": {"sessionid": "S", "sp": {"users": [
+    {"id": 1, "sn": "AAA", "wt": 80.0, "ht": 1.8, "agt": 40.0, "sx": 0, "fm": 129, "cr": 100, "att": 0, "ft": [], "fn": "Anna"}]},
+    "ind": {"lg": "fr_BE", "g": 98115, "tmp": 11, "w": 1}, "syp": {"utc": 1}, "ctp": {}}}
+
+
+def measure(t=2000, kg=81250, user=1):
+    return {"action": "store", "sessionid": "S", "macaddress": MAC, "userid": user, "meastime": t, "devtype": 1,
+            "attribstatus": 0, "measures": json.dumps({"measures": [
+                {"value": kg, "type": 1, "unit": -3}, {"value": 583, "type": 2, "unit": 0}]})}
+
+
+class Base(unittest.TestCase):
+    def start(self, **options):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.store = wbs01.Store(self.tmp.name); self.addCleanup(self.store.db.close)
+        self.scale = wbs01.Scale(options, self.store, TZ)
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), wbs01.make_handler(self.scale))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close); self.addCleanup(srv.shutdown)
+        self.conn = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
+        self.addCleanup(self.conn.close)
+
+    def post(self, endpoint, form, **headers):
+        self.conn.request("POST", "/cgi-bin/" + endpoint, urlencode(form),
+                          {"Content-Type": "application/x-www-form-urlencoded", **headers})
+        r = self.conn.getresponse()
+        return r.status, json.loads(r.read())
+
+    new = {"action": "new", "auth": MAC, "hash": "x", "currentfw": 77, "batterylvl": 41}
+
+
+class Local(Base):
+    def test_full_conversation_on_one_connection(self):
+        self.start(mode="local"); self.scale.learn(SESSION)
+        self.assertRegex(self.post("once", {"action": "get"})[1]["body"]["once"], r"^[0-9a-f]{8}-[0-9a-f]{8}$")
+        body = self.post("session", self.new)[1]["body"]
+        self.assertEqual(body["sp"]["users"][0]["fn"], "Anna")
+        self.assertNotIn("_learned", body["sp"]["users"][0])
+        self.assertEqual(body["ind"], {"lg": "fr_BE", "g": 98115})
+        self.assertAlmostEqual(body["syp"]["utc"], time.time(), delta=5)
+        self.assertEqual(self.post("maint", {"data": "00" * 2700})[1], {"status": 0})
+        self.assertEqual(self.post("measure", measure())[1], {"status": 0})
+        self.assertEqual(self.store.latest()[1], (2000, {1: 81.25, 2: 583}))
+        self.assertEqual(self.post("session", {"action": "delete"})[1], {"status": 0})
+        self.assertEqual(self.post("session", self.new)[1]["body"]["sp"]["users"][0]["wt"], 81.25)
+        self.assertEqual(self.store.get("device")["battery"], 41)
+
+    def test_retry_is_not_duplicated_and_old_weighin_keeps_weight(self):
+        self.start(mode="local"); self.scale.learn(SESSION)
+        for _ in range(2):
+            self.post("measure", measure())
+        self.post("measure", measure(t=1500, kg=70000))
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM weighin").fetchone()[0], 2)
+        self.assertEqual(self.scale.users()[0]["wt"], 81.25)
+
+    def test_bad_measure_is_kept_in_raw_log(self):
+        self.start(mode="local")
+        self.assertEqual(self.post("measure", {"measures": "oops", "meastime": 1})[0], 200)
+        self.assertIn("oops", Path(self.store.raw_path).read_text())
+
+    def test_profile_options(self):
+        self.start(mode="local", profiles=[{"id": 1, "ht": 1.75, "wt": 10}, {"id": 2, "fn": "Bob", "wt": 60}])
+        self.scale.learn(SESSION)
+        a, b = self.scale.users()
+        self.assertEqual((a["ht"], a["wt"], b["sn"], b["wt"]), (1.75, 80.0, "BOB", 60))
+
+    def test_age_advances(self):
+        self.start(mode="local"); self.scale.learn(SESSION)
+        self.assertEqual(self.scale.users(time.time() + wbs01.YEAR)[0]["agt"], 41.0)
+
+    def test_other_mac_refused(self):
+        self.start(mode="local", scale_mac="00:24:E4:00:00:02")
+        self.assertEqual(self.post("measure", measure())[0], 403)
+        self.assertEqual(self.store.latest(), {})
+
+
+class Relay(Base):
+    def test_forwards_and_learns(self):
+        self.start(mode="relay")
+        with mock.patch.object(self.scale, "forward", return_value=(200, json.dumps(SESSION).encode())) as f:
+            self.assertEqual(self.post("session", self.new)[1], SESSION)
+        self.assertIn(b"hash=x", f.call_args[0][2])
+        self.assertEqual(self.store.get("users")[0]["fn"], "Anna")
+
+    def test_upstream_down_still_records(self):
+        self.start(mode="relay")
+        with mock.patch.object(self.scale, "forward", side_effect=OSError("down")):
+            self.assertEqual(self.post("measure", measure())[0], 502)
+        self.assertIn(1, self.store.latest())
+
+    def test_loop_refused(self):
+        self.start(mode="relay")
+        self.assertEqual(self.post("once", {}, **{wbs01.LOOP_HEADER: "1"})[0], 508)
+
+
+class Clock(unittest.TestCase):
+    def test_matches_withings(self):  # values seen in the real capture
+        self.assertEqual(wbs01.clock(1797454693, TZ), {"goff": 3600, "dst": 1806195600, "ngoff": 7200})
+
+    def test_no_dst(self):
+        c = wbs01.clock(1797454693, ZoneInfo("UTC"))
+        self.assertEqual((c["goff"], c["ngoff"]), (0, 0))
+
+
+if __name__ == "__main__":
+    unittest.main()

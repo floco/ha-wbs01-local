@@ -1,0 +1,21 @@
+name: Test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/test_wbs01.py
+      - run: docker build -t wbs01 wbs01_local
+      - name: Start the container and talk to it
+        run: |
+          mkdir data config
+          echo '{"mode":"local","profiles":[{"id":1,"fn":"Anna"}]}' > data/options.json
+          docker run -d --name wbs01 -e TZ=Europe/Brussels -p 8080:80 -v "$PWD/data:/data" -v "$PWD/config:/config" wbs01
+          sleep 3
+          docker logs wbs01
+          curl -fsS http://127.0.0.1:8080/health
+          curl -fsS -d 'action=new&auth=00:24:e4:00:00:01&currentfw=77&batterylvl=41' http://127.0.0.1:8080/cgi-bin/session | grep Anna
+          docker exec wbs01 python3 -c 'import paho.mqtt.client'
