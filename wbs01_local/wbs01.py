@@ -8,6 +8,7 @@ import http.client
 import json
 import logging
 import os
+import re
 import secrets
 import sqlite3
 import threading
@@ -25,6 +26,8 @@ MAX_BODY = 256 * 1024
 MAX_RAW_LOG = 5 * 1024 * 1024
 YEAR = 365.25 * 86400
 WEIGHT, IMPEDANCE = 1, 2
+MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
+OLDEST = 1230768000  # 2009-01-01, the year the scale came out
 
 
 def clock(now, tz):
@@ -50,7 +53,18 @@ def parse_measures(form):
     """Return {type: value} from the 'measures' field."""
     data = json.loads(form["measures"])
     items = data["measures"] if isinstance(data, dict) else data
-    return {int(m["type"]): round(m["value"] * 10 ** m["unit"], 4) for m in items}
+    if not isinstance(items, list) or len(items) > 50:
+        raise ValueError("unexpected measures list")
+    out = {}
+    for m in items:
+        kind, value, unit = m["type"], m["value"], m["unit"]
+        # Bounds first: an unchecked exponent could use up all CPU and memory.
+        if not (isinstance(kind, int) and 0 <= kind <= 1000
+                and isinstance(unit, int) and -9 <= unit <= 3
+                and isinstance(value, (int, float)) and abs(value) <= 1e9):
+            raise ValueError("measure out of range")
+        out[kind] = round(value * 10 ** unit, 4)
+    return out
 
 
 class Store:
@@ -98,7 +112,9 @@ class Store:
 class Scale:
     def __init__(self, options, store, tz, on_change=lambda: None):
         self.mode = options.get("mode", "relay")
-        self.mac = (options.get("scale_mac") or "").lower()
+        self.mac = (options.get("scale_mac") or "").strip().lower().replace("-", ":")
+        if self.mac and not MAC.fullmatch(self.mac):
+            log.error("scale_mac is not a valid MAC address: every weigh-in will be refused")
         self.upstream = options.get("upstream") or "ws.withings.net"
         self.overrides = options.get("profiles") or []
         self.store, self.tz, self.on_change = store, tz, on_change
@@ -141,19 +157,28 @@ class Scale:
             log.info("Saved %d profiles from Withings", len(users))
 
     # --- requests
-    def allowed(self, form):
-        mac = (form.get("auth") or form.get("macaddress") or "").lower()
-        return not (self.mac and mac and mac != self.mac)
+    def allowed(self, endpoint, form):
+        """Requests that store data must carry a valid MAC, and the configured one if set."""
+        if endpoint == "session" and form.get("action") == "new":
+            field = "auth"
+        elif endpoint == "measure":
+            field = "macaddress"
+        else:
+            return True  # these carry no MAC and store nothing but the raw log
+        mac = form.get(field, "").lower()
+        return bool(MAC.fullmatch(mac)) and (not self.mac or mac == self.mac)
 
     def record(self, endpoint, form):
         if endpoint == "session" and form.get("action") == "new":
             self.store.set("device", {"mac": form.get("auth", "").lower(),
-                                      "firmware": form.get("currentfw"),
+                                      "firmware": form.get("currentfw", "")[:16],
                                       "battery": int(form["batterylvl"]) if form.get("batterylvl", "").isdigit() else None,
                                       "seen": int(time.time())})
             self.on_change()
         elif endpoint == "measure" and "measures" in form:
             userid, meastime = int(form.get("userid") or 0), int(form["meastime"])
+            if not 0 <= userid < 2 ** 53 or not OLDEST <= meastime <= time.time() + 86400:
+                raise ValueError("user ID or time out of range")
             measures = parse_measures(form)
             if not self.store.add_weighin(form.get("macaddress", "").lower(), userid, meastime, measures):
                 log.info("Weigh-in already recorded, ignored")
@@ -200,8 +225,10 @@ class Scale:
         endpoint = path.split("?")[0].removeprefix("/cgi-bin/")
         text = body.decode("utf-8", "replace")
         form = {k: v[0] for k, v in parse_qs(text, keep_blank_values=True).items()}
-        if not self.allowed(form):
-            log.warning("Ignored a device that is not the configured scale")
+        if not self.allowed(endpoint, form):
+            # Field names only: enough to spot a format change, no personal data.
+            log.warning("Refused %s: missing, invalid or unknown MAC (fields: %s)",
+                        endpoint[:40], sorted(k[:20] for k in form)[:20])
             return 403, b'{"status":1}'
         try:
             self.record(endpoint, form)
@@ -302,6 +329,8 @@ class Mqtt:
             if u["id"] not in latest:
                 continue
             when, m = latest[u["id"]]
+            if not OLDEST <= when < 2 ** 33:
+                continue
             uid, name = u["id"], u.get("fn") or u.get("sn") or str(u["id"])
             self.sensor(dev, f"{uid}_weight", f"{name} weight", m.get(WEIGHT), device_class="weight",
                         unit_of_measurement="kg", state_class="measurement", suggested_display_precision=1)

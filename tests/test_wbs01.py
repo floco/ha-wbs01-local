@@ -14,7 +14,7 @@ SESSION = {"status": 0, "body": {"sessionid": "S", "sp": {"users": [
     "ind": {"lg": "fr_BE", "g": 98115, "tmp": 11, "w": 1}, "syp": {"utc": 1}, "ctp": {}}}
 
 
-def measure(t=2000, kg=81250, user=1):
+def measure(t=1700002000, kg=81250, user=1):
     return {"action": "store", "sessionid": "S", "macaddress": MAC, "userid": user, "meastime": t, "devtype": 1,
             "attribstatus": 0, "measures": json.dumps({"measures": [
                 {"value": kg, "type": 1, "unit": -3}, {"value": 583, "type": 2, "unit": 0}]})}
@@ -51,7 +51,7 @@ class Local(Base):
         self.assertAlmostEqual(body["syp"]["utc"], time.time(), delta=5)
         self.assertEqual(self.post("maint", {"data": "00" * 2700})[1], {"status": 0})
         self.assertEqual(self.post("measure", measure())[1], {"status": 0})
-        self.assertEqual(self.store.latest()[1], (2000, {1: 81.25, 2: 583}))
+        self.assertEqual(self.store.latest()[1], (1700002000, {1: 81.25, 2: 583}))
         self.assertEqual(self.post("session", {"action": "delete"})[1], {"status": 0})
         self.assertEqual(self.post("session", self.new)[1]["body"]["sp"]["users"][0]["wt"], 81.25)
         self.assertEqual(self.store.get("device")["battery"], 41)
@@ -60,13 +60,32 @@ class Local(Base):
         self.start(mode="local"); self.scale.learn(SESSION)
         for _ in range(2):
             self.post("measure", measure())
-        self.post("measure", measure(t=1500, kg=70000))
+        self.post("measure", measure(t=1700001500, kg=70000))
         self.assertEqual(self.store.db.execute("SELECT count(*) FROM weighin").fetchone()[0], 2)
         self.assertEqual(self.scale.users()[0]["wt"], 81.25)
 
+    def test_mac_is_required_and_validated(self):
+        for options in ({}, {"scale_mac": MAC}):
+            self.start(mode="local", **options)
+            for mac in ("", "a/b/#", "../x"):
+                self.assertEqual(self.post("measure", {**measure(), "macaddress": mac})[0], 403)
+                self.assertEqual(self.post("session", {**self.new, "auth": mac})[0], 403)
+            # the MAC must be in the field that is stored, not in another one
+            self.assertEqual(self.post("measure", {**measure(), "macaddress": "x", "auth": MAC})[0], 403)
+            self.assertEqual(self.store.latest(), {}); self.assertIsNone(self.store.get("device"))
+            self.assertEqual(self.post("measure", measure())[0], 200)
+
+    def test_out_of_range_values_are_not_stored(self):
+        self.start(mode="local")
+        def m(**k): return {**measure(), "measures": json.dumps({"measures": [{"value": 1, "type": 1, "unit": 0, **k}]})}
+        for form in (m(unit=10**9), m(value=1e30), m(value=float("nan")), m(type="1"),
+                     measure(t=10**15), measure(t=5), measure(user=10**30)):
+            self.post("measure", form)
+        self.assertEqual(self.store.latest(), {})
+
     def test_bad_measure_is_kept_in_raw_log(self):
         self.start(mode="local")
-        self.assertEqual(self.post("measure", {"measures": "oops", "meastime": 1})[0], 200)
+        self.assertEqual(self.post("measure", {**measure(), "measures": "oops"})[0], 200)
         self.assertIn("oops", Path(self.store.raw_path).read_text())
 
     def test_profile_options(self):

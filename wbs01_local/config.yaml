@@ -1,5 +1,5 @@
 name: WBS01 Local
-version: "0.1.0"
+version: "0.1.1"
 slug: wbs01_local
 url: https://github.com/floco/ha-wbs01-local
 description: Local server / relay for the Withings WBS01 scale, publishing to MQTT
