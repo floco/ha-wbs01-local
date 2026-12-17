@@ -9,20 +9,18 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 
-def column(header, *words):
-    for name in header:
-        if all(w in name.lower() for w in words):
-            return name
-    return None
+def column(header, *names):
+    """First column whose title starts with one of the names (exports are in the account's language)."""
+    return next((h for h in header if h.lower().startswith(names)), None)
 
 
 def convert(lines, prefix, tz, before):
     """{statistic_id: action data}, with one row per hour that has a weigh-in."""
     rows = csv.DictReader(lines)
     header = rows.fieldnames or []
-    date, weight, fat = column(header, "date"), column(header, "weight", "kg"), column(header, "fat", "kg")
+    date, weight, fat = column(header, "date"), column(header, "weight (kg", "poids (kg"), column(header, "fat mass (kg", "gras (kg")
     if not date or not weight:
-        sys.exit(f"Expected 'Date' and 'Weight (kg)' columns, found: {header}")
+        sys.exit(f"Expected 'Date' and 'Weight (kg)' columns, in English or French, found: {header}")
     cutoff = datetime.fromisoformat(before).replace(tzinfo=tz) if before else None
     values = defaultdict(lambda: defaultdict(list))
     for row in rows:

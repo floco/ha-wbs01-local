@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `tools/withings_export.py` also reads exports with French column names.
+
 ## 0.2.0
 
 - BMI sensor for everyone.

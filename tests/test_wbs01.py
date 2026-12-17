@@ -167,6 +167,13 @@ class Export(unittest.TestCase):
         self.assertEqual(out["sensor.anna_fat_ratio"]["stats"][0]["mean"], 25.0)
         self.assertEqual(out["sensor.anna_fat_free_mass"]["stats"][0]["mean"], 60.0)
 
+    def test_french_header(self):
+        rows = ['Date,"Poids (kg)","Gras (kg)","Masse osseuse (kg)","Masse musculaire (kg)","Hydratation (kg)",Commentaires',
+                '"2024-07-01 08:05:00",80.00,20.00,,,,', '"2024-07-02 08:05:00",80.00,,,,,']
+        out = export.convert(rows, "sensor.anna", TZ, None)
+        self.assertEqual(len(out["sensor.anna_weight"]["stats"]), 2)
+        self.assertEqual([s["mean"] for s in out["sensor.anna_fat_ratio"]["stats"]], [25.0])
+
     def test_unknown_header(self):
         with self.assertRaises(SystemExit):
             export.convert(["a,b", "1,2"], "sensor.anna", TZ, None)
