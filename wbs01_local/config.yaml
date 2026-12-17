@@ -1,5 +1,5 @@
 name: WBS01 Local
-version: "0.1.2"
+version: "0.2.0"
 slug: wbs01_local
 url: https://github.com/floco/ha-wbs01-local
 description: Local server / relay for the Withings WBS01 scale, publishing to MQTT
@@ -23,6 +23,7 @@ options:
   scale_mac: ""
   upstream: ws.withings.net
   profiles: []
+  calibration: []
 schema:
   mode: list(relay|local)
   scale_mac: str?
@@ -39,3 +40,9 @@ schema:
       ht: float?
       agt: float?
       sx: int(0,1)?
+      birth: match(^\d{4}-\d{2}-\d{2}$)?
+  calibration:
+    - id: int
+      weight: float
+      impedance: int
+      fat: float

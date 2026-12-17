@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+- BMI sensor for everyone.
+- Fat ratio, fat mass and fat-free mass, estimated for people with `calibration` readings.
+- `birth` in `profiles`, so ages stay correct over the years.
+- `tools/withings_export.py` converts a Withings data export for import into Home Assistant.
+
 ## 0.1.2
 
 - Local mode now gives the same replies as Withings.

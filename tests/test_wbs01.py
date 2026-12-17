@@ -5,7 +5,9 @@ from unittest import mock
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).parents[1] / "wbs01_local"))
+sys.path.insert(0, str(Path(__file__).parents[1] / "tools"))
 import wbs01
+import withings_export as export
 
 MAC = "00:24:e4:00:00:01"
 TZ = ZoneInfo("Europe/Brussels")
@@ -100,6 +102,14 @@ class Local(Base):
         self.start(mode="local"); self.scale.learn(SESSION)
         self.assertEqual(self.scale.users(time.time() + wbs01.YEAR)[0]["agt"], 41.0)
 
+    def test_birth_date_sets_age_and_is_not_sent(self):
+        self.start(mode="local", profiles=[{"id": 1, "birth": "1980-06-15"}]); self.scale.learn(SESSION)
+        now = wbs01.datetime(2026, 6, 15, tzinfo=wbs01.timezone.utc).timestamp()
+        self.assertEqual(self.scale.users(now)[0]["agt"], 46.0)
+        self.assertNotIn("birth", self.post("session", self.new)[1]["body"]["sp"]["users"][0])
+        self.scale.overrides = [{"id": 1, "birth": "1980-13-45"}]
+        self.assertAlmostEqual(self.scale.users()[0]["agt"], 40.0, delta=0.1)
+
     def test_other_mac_refused(self):
         self.start(mode="local", scale_mac="00:24:E4:00:00:02")
         self.assertEqual(self.post("measure", measure())[0], 403)
@@ -123,6 +133,43 @@ class Relay(Base):
     def test_loop_refused(self):
         self.start(mode="relay")
         self.assertEqual(self.post("once", {}, **{wbs01.LOOP_HEADER: "1"})[0], 508)
+
+
+class Body(unittest.TestCase):
+    user = {"id": 1, "ht": 1.8, "sx": 0}
+    ref = {"id": 1, "weight": 80.0, "impedance": 500, "fat": 20.0}
+
+    def test_no_reference_gives_bmi_only(self):
+        self.assertEqual(wbs01.body_composition(self.user, {1: 80.0, 2: 500}, []), {"bmi": 24.7})
+        self.assertEqual(wbs01.body_composition(self.user, {1: 80.0, 2: 500}, [{**self.ref, "id": 2}]), {"bmi": 24.7})
+
+    def test_reference_reading_is_reproduced(self):
+        b = wbs01.body_composition(self.user, {1: 80.0, 2: 500}, [self.ref])
+        self.assertEqual(b, {"bmi": 24.7, "fat_ratio": 20.0, "fat_mass": 16.0, "lean_mass": 64.0})
+
+    def test_higher_impedance_means_more_fat(self):
+        b = wbs01.body_composition(self.user, {1: 80.0, 2: 520}, [self.ref])
+        self.assertGreater(b["fat_ratio"], 20.0)
+
+    def test_shoes_on_or_missing_height(self):
+        self.assertEqual(wbs01.body_composition(self.user, {1: 80.0}, [self.ref]), {"bmi": 24.7})
+        self.assertEqual(wbs01.body_composition({"id": 1}, {1: 80.0, 2: 500}, [self.ref]), {})
+
+
+class Export(unittest.TestCase):
+    CSV = ('Date,"Weight (kg)","Fat mass (kg)","Bone mass (kg)",Comments\n'
+           '"2024-07-01 08:10:00",80.0,20.0,,\n"2024-07-01 08:40:00",81.0,,,\n"2026-12-17 08:00:00",70.0,,,\n')
+
+    def test_rows(self):
+        out = export.convert(self.CSV.splitlines(), "sensor.anna", TZ, "2026-12-17")
+        w = out["sensor.anna_weight"]["stats"]
+        self.assertEqual(w, [{"start": "2024-07-01T06:00:00+00:00", "mean": 80.5, "min": 80.0, "max": 81.0}])
+        self.assertEqual(out["sensor.anna_fat_ratio"]["stats"][0]["mean"], 25.0)
+        self.assertEqual(out["sensor.anna_fat_free_mass"]["stats"][0]["mean"], 60.0)
+
+    def test_unknown_header(self):
+        with self.assertRaises(SystemExit):
+            export.convert(["a,b", "1,2"], "sensor.anna", TZ, None)
 
 
 class Clock(unittest.TestCase):

@@ -21,7 +21,39 @@ To undo it, delete the DNS record, then stop the add-on.
 | `scale_mac` | Only accept this scale, e.g. `00:24:e4:xx:xx:xx`. Empty accepts any. |
 | `upstream` | Withings server used in relay mode. |
 | `mqtt_host`, `mqtt_port`, `mqtt_username`, `mqtt_password` | Only needed if Home Assistant does not provide the broker details. |
-| `profiles` | Add or correct people. `id` is the Withings user ID; `sn` the 3-letter name on the scale, `fn` the first name, `wt` the starting weight (kg, new people only), `ht` the height (m), `agt` the age, `sx` 0 male / 1 female. |
+| `profiles` | Add or correct people. `id` is the Withings user ID; `sn` the 3-letter name on the scale, `fn` the first name, `wt` the starting weight (kg, new people only), `ht` the height (m), `birth` the birth date (`YYYY-MM-DD`), `agt` a fixed age if you prefer, `sx` 0 male / 1 female. |
+| `calibration` | Reference readings for body fat, see below. |
+
+## Body fat
+
+The scale sends only weight and impedance; Withings calculates body fat on its servers with a
+formula that is not public. This add-on estimates it with a published equation
+(Sun et al. 2003) shifted to match your own reference readings. Without a reference, no fat
+sensors are created, because the raw equation can be several points off on this scale.
+
+In `relay` mode, weigh in barefoot, then note the weight and impedance from Home Assistant and
+the fat percentage from the Withings app for that same weigh-in. Five to ten per person is better than one:
+
+```yaml
+calibration:
+  - id: 12345
+    weight: 80.0
+    impedance: 500
+    fat: 20.5
+```
+
+This is an estimate for following a trend, not a medical measurement.
+
+## Importing history
+
+Request your data export from your Withings account, then on a computer:
+
+```sh
+python3 tools/withings_export.py weight.csv --prefix sensor.withings_wbs01_anna --before 2026-12-17
+```
+
+It prints one `recorder.import_statistics` action per sensor. That action is provided by the
+[Spook](https://spook.boo) integration. Back up Home Assistant first.
 
 ## Data and privacy
 
@@ -34,5 +66,5 @@ Keep it on a network you trust.
 
 ## Known limits
 
-- Body fat is not calculated; impedance is published when the scale sends it.
+- Body fat is an estimate and needs reference readings.
 - A weigh-in for an unknown user ID is stored but gets no sensor.

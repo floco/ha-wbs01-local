@@ -11,6 +11,7 @@ import os
 import re
 import secrets
 import sqlite3
+import statistics
 import threading
 import time
 import urllib.request
@@ -67,6 +68,46 @@ def parse_measures(form):
     return out
 
 
+def age_on(birth, now):
+    """Age in years with one decimal, or None if the date is not usable."""
+    try:
+        born = datetime.strptime(birth, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+    age = round((now - born.timestamp()) / YEAR, 1)
+    return age if 0 < age < 130 else None
+
+
+def lean_mass(user, weight, impedance):
+    """Fat-free mass in kg, before calibration (Sun et al. 2003).
+
+    The published equation is for hand-to-foot electrodes, not a foot-to-foot scale,
+    so it is only used together with a per-person offset from reference readings.
+    """
+    index = (user["ht"] * 100) ** 2 / impedance
+    if user.get("sx"):
+        return -9.53 + 0.69 * index + 0.17 * weight + 0.02 * impedance
+    return -10.68 + 0.65 * index + 0.26 * weight + 0.02 * impedance
+
+
+def body_composition(user, measures, references):
+    """BMI, plus fat values when this person has reference readings."""
+    weight, impedance = measures.get(WEIGHT), measures.get(IMPEDANCE)
+    out = {}
+    if not weight or not user.get("ht"):
+        return out
+    out["bmi"] = round(weight / user["ht"] ** 2, 1)
+    offsets = [r["weight"] * (1 - r["fat"] / 100) - lean_mass(user, r["weight"], r["impedance"])
+               for r in references if r["id"] == user["id"] and r["weight"] > 0 and r["impedance"] > 0]
+    if not impedance or not offsets:
+        return out
+    lean = lean_mass(user, weight, impedance) + statistics.median(offsets)
+    ratio = 100 * (1 - lean / weight)
+    if 3 <= ratio <= 70:
+        out.update(fat_ratio=round(ratio, 1), fat_mass=round(weight - lean, 2), lean_mass=round(lean, 2))
+    return out
+
+
 class Store:
     def __init__(self, folder):
         self.lock = threading.RLock()
@@ -117,6 +158,7 @@ class Scale:
             log.error("scale_mac is not a valid MAC address: every weigh-in will be refused")
         self.upstream = options.get("upstream") or "ws.withings.net"
         self.overrides = options.get("profiles") or []
+        self.references = options.get("calibration") or []
         self.store, self.tz, self.on_change = store, tz, on_change
 
     # --- profiles
@@ -132,6 +174,13 @@ class Scale:
             users[user["id"]] = user
         for o in self.overrides:
             o = {k: v for k, v in o.items() if v is not None}
+            birth = o.pop("birth", None)  # ours only, never sent to the scale
+            if birth:
+                age = age_on(birth, now)
+                if age is None:
+                    log.error("Profile %s: birth must be a valid date, YYYY-MM-DD", o["id"])
+                else:
+                    o["agt"] = age
             known = users.get(o["id"])
             if known:
                 o.pop("wt", None)  # the measured weight wins over the starting weight
@@ -339,6 +388,14 @@ class Mqtt:
                         unit_of_measurement="kg", state_class="measurement", suggested_display_precision=1)
             self.sensor(dev, f"{uid}_impedance", f"{name} impedance", m.get(IMPEDANCE),
                         unit_of_measurement="Ω", state_class="measurement")
+            body = body_composition(u, m, self.scale.references)
+            self.sensor(dev, f"{uid}_bmi", f"{name} BMI", body.get("bmi"),
+                        unit_of_measurement="kg/m²", state_class="measurement", icon="mdi:human")
+            self.sensor(dev, f"{uid}_fat_ratio", f"{name} fat ratio", body.get("fat_ratio"),
+                        unit_of_measurement="%", state_class="measurement", icon="mdi:percent")
+            for key, label in (("fat_mass", "fat mass"), ("lean_mass", "fat-free mass")):
+                self.sensor(dev, f"{uid}_{key}", f"{name} {label}", body.get(key), device_class="weight",
+                            unit_of_measurement="kg", state_class="measurement", suggested_display_precision=1)
             self.sensor(dev, f"{uid}_last", f"{name} last weigh-in",
                         datetime.fromtimestamp(when, timezone.utc).isoformat(), device_class="timestamp")
 
