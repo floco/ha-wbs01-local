@@ -207,7 +207,10 @@ class Scale:
             return {"status": 0, "body": {"sessionid": secrets.token_urlsafe(23),
                                           "sp": {"users": users}, "ind": ind,
                                           "syp": {"utc": now}, "ctp": clock(now, self.tz)}}
-        return {"status": 0}
+        # Same replies as Withings gives (seen with firmware 77).
+        if endpoint == "measure":
+            return {"status": 0, "body": {"updatetime": int(time.time()), "measuregrps": []}}
+        return {"status": 0, "body": {}}
 
     def forward(self, path, headers, body):
         conn = http.client.HTTPConnection(self.upstream, 80, timeout=10)

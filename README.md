@@ -4,9 +4,8 @@ Home Assistant add-on that lets the original **Withings WiFi Body Scale (WBS01)*
 work on your own network. No firmware change: the scale uses plain HTTP, so a local
 DNS record is enough to point it at Home Assistant. Weigh-ins are published over MQTT.
 
-> **Status: experimental.** The session exchange was checked against a real WBS01
-> (firmware 77). The weight message follows the format documented in 2010 and has not
-> yet been confirmed on current firmware. Start in `relay` mode.
+> **Status: experimental.** `relay` mode is confirmed with a real WBS01 (firmware 77).
+> Start in `relay` mode so the add-on can learn your profiles.
 
 ## Install
 

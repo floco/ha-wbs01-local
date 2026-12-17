@@ -49,10 +49,12 @@ class Local(Base):
         self.assertNotIn("_learned", body["sp"]["users"][0])
         self.assertEqual(body["ind"], {"lg": "fr_BE", "g": 98115})
         self.assertAlmostEqual(body["syp"]["utc"], time.time(), delta=5)
-        self.assertEqual(self.post("maint", {"data": "00" * 2700})[1], {"status": 0})
-        self.assertEqual(self.post("measure", measure())[1], {"status": 0})
+        self.assertEqual(self.post("maint", {"data": "00" * 2700})[1], {"status": 0, "body": {}})
+        reply = self.post("measure", measure())[1]
+        self.assertAlmostEqual(reply["body"].pop("updatetime"), time.time(), delta=5)
+        self.assertEqual(reply, {"status": 0, "body": {"measuregrps": []}})
         self.assertEqual(self.store.latest()[1], (1700002000, {1: 81.25, 2: 583}))
-        self.assertEqual(self.post("session", {"action": "delete"})[1], {"status": 0})
+        self.assertEqual(self.post("session", {"action": "delete"})[1], {"status": 0, "body": {}})
         self.assertEqual(self.post("session", self.new)[1]["body"]["sp"]["users"][0]["wt"], 81.25)
         self.assertEqual(self.store.get("device")["battery"], 41)
 
