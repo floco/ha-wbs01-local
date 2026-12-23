@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
+- `remove` in `profiles`: takes a person off the scale in `local` mode and deletes their sensors.
 - `tools/withings_export.py` also reads exports with French column names.
 
 ## 0.2.0

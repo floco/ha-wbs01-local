@@ -21,7 +21,7 @@ To undo it, delete the DNS record, then stop the add-on.
 | `scale_mac` | Only accept this scale, e.g. `00:24:e4:xx:xx:xx`. Empty accepts any. |
 | `upstream` | Withings server used in relay mode. |
 | `mqtt_host`, `mqtt_port`, `mqtt_username`, `mqtt_password` | Only needed if Home Assistant does not provide the broker details. |
-| `profiles` | Add or correct people. `id` is the Withings user ID; `sn` the 3-letter name on the scale, `fn` the first name, `wt` the starting weight (kg, new people only), `ht` the height (m), `birth` the birth date (`YYYY-MM-DD`), `agt` a fixed age if you prefer, `sx` 0 male / 1 female. |
+| `profiles` | Add or correct people. `id` is the Withings user ID; `sn` the 3-letter name on the scale, `fn` the first name, `wt` the starting weight (kg, new people only), `ht` the height (m), `birth` the birth date (`YYYY-MM-DD`), `agt` a fixed age if you prefer, `sx` 0 male / 1 female. `remove: true` takes the person off the scale in `local` mode and deletes their sensors. |
 | `calibration` | Reference readings for body fat, see below. |
 
 ## Body fat

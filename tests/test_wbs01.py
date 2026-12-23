@@ -98,6 +98,30 @@ class Local(Base):
         a, b = self.scale.users()
         self.assertEqual((a["ht"], a["wt"], b["sn"], b["wt"]), (1.75, 80.0, "BOB", 60))
 
+    def test_removed_profile_is_not_sent(self):
+        self.start(mode="local", profiles=[{"id": 1, "remove": True}, {"id": 2, "fn": "Bob", "remove": False}])
+        self.scale.learn(SESSION)
+        self.assertEqual([u["id"] for u in self.scale.users()], [2])
+        self.assertEqual(self.scale.removed, {1})
+        sent = self.post("session", self.new)[1]["body"]["sp"]["users"]
+        self.assertEqual([u["id"] for u in sent], [2])
+        self.assertNotIn("remove", sent[0])
+
+    def test_removed_profile_loses_its_sensors(self):
+        self.start(mode="local", profiles=[{"id": 1, "remove": True}]); self.scale.learn(SESSION)
+        self.store.set("device", {"mac": MAC, "firmware": "77", "battery": 41})
+        self.store.add_weighin(MAC, 1, 1700002000, {1: 81.25})
+        sent = []
+        class Client:
+            def is_connected(self): return True
+            def publish(self, topic, payload, **kw): sent.append((topic, payload, kw.get("retain")))
+        m = wbs01.Mqtt.__new__(wbs01.Mqtt); m.scale, m.store, m.client = self.scale, self.store, Client()
+        m.publish()
+        mine = [x for x in sent if "/1_" in x[0]]
+        self.assertTrue(mine)
+        self.assertTrue(all(payload == "" and retain for _, payload, retain in mine))
+        self.assertIn(("homeassistant/sensor/wbs01_0024e4000001/1_weight/config", "", True), mine)
+
     def test_age_advances(self):
         self.start(mode="local"); self.scale.learn(SESSION)
         self.assertEqual(self.scale.users(time.time() + wbs01.YEAR)[0]["agt"], 41.0)

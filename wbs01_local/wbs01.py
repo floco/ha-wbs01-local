@@ -157,7 +157,9 @@ class Scale:
         if self.mac and not MAC.fullmatch(self.mac):
             log.error("scale_mac is not a valid MAC address: every weigh-in will be refused")
         self.upstream = options.get("upstream") or "ws.withings.net"
-        self.overrides = options.get("profiles") or []
+        profiles = options.get("profiles") or []
+        self.removed = {o["id"] for o in profiles if o.get("remove")}
+        self.overrides = [{k: v for k, v in o.items() if k != "remove"} for o in profiles if not o.get("remove")]
         self.references = options.get("calibration") or []
         self.store, self.tz, self.on_change = store, tz, on_change
 
@@ -171,7 +173,8 @@ class Scale:
             learned = user.pop("_learned", now)
             if "agt" in user:
                 user["agt"] = round(user["agt"] + (now - learned) / YEAR, 1)
-            users[user["id"]] = user
+            if user["id"] not in self.removed:
+                users[user["id"]] = user
         for o in self.overrides:
             o = {k: v for k, v in o.items() if v is not None}
             birth = o.pop("birth", None)  # ours only, never sent to the scale
@@ -341,6 +344,9 @@ def make_handler(scale):
     return Handler
 
 
+SENSOR_KEYS = ("weight", "impedance", "bmi", "fat_ratio", "fat_mass", "lean_mass", "last")
+
+
 class Mqtt:
     def __init__(self, scale, store, cfg):
         import paho.mqtt.client as mqtt
@@ -369,11 +375,20 @@ class Mqtt:
                        "sw_version": str(dev.get("firmware"))}, **extra}), qos=1, retain=True)
         self.client.publish(topic, str(value), qos=1, retain=True)
 
+    def forget(self, dev, uid):
+        """Delete a removed person's sensors from Home Assistant (empty retained messages)."""
+        node = dev["mac"].replace(":", "")
+        for key in SENSOR_KEYS:
+            self.client.publish(f"homeassistant/sensor/wbs01_{node}/{uid}_{key}/config", "", qos=1, retain=True)
+            self.client.publish(f"wbs01/{node}/{uid}_{key}", "", qos=1, retain=True)
+
     def publish(self):
         """Publish everything; retained, so safe to repeat."""
         dev = self.store.get("device")
         if not dev or not self.client.is_connected():
             return
+        for uid in sorted(self.scale.removed):
+            self.forget(dev, uid)
         self.sensor(dev, "battery", "Battery", dev.get("battery"), device_class="battery",
                     unit_of_measurement="%", state_class="measurement", entity_category="diagnostic")
         latest = self.store.latest()
